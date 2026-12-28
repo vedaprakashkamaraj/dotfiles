@@ -1,0 +1,142 @@
+{
+  "bar": {
+    "background": "glassy",
+    "layout": {
+      "center": [],
+      "centerBegin": [],
+      "centerEnd": [],
+      "left": [
+        {
+          "id": "omarchy.workspaces"
+        }
+      ],
+      "right": [
+        {
+          "id": "omarchy.tray"
+        },
+        {
+          "id": "veda.desktop-pins"
+        },
+        {
+          "id": "omarchy.tailscale"
+        },
+        {
+          "id": "io.github.clarkesp.omarchy-everything"
+        },
+        {
+          "id": "dev.git"
+        },
+        {
+          "id": "omarchy.camera"
+        },
+        {
+          "id": "omarchy.keyboard-layout"
+        },
+        {
+          "id": "omarchy.agents"
+        },
+        {
+          "id": "omarchy.system-update"
+        },
+        {
+          "cities": [
+            {
+              "name": "Kolkata",
+              "zone": "Asia/Kolkata"
+            },
+            {
+              "name": "Tokyo",
+              "zone": "Asia/Tokyo"
+            },
+            {
+              "name": "Los Angeles",
+              "zone": "America/Los_Angeles"
+            },
+            {
+              "name": "New York",
+              "zone": "America/New_York"
+            },
+            {
+              "name": "London",
+              "zone": "Europe/London"
+            }
+          ],
+          "id": "omarchy.elsewhen"
+        },
+        {
+          "id": "omarchy.bluetooth"
+        },
+        {
+          "id": "veda.groove"
+        },
+        {
+          "id": "omarchy.mv7plus"
+        },
+        {
+          "id": "omarchy.audio"
+        },
+        {
+          "id": "veda.xconnect"
+        },
+        {
+          "id": "omarchy.network"
+        },
+        {
+          "id": "omarchy.monitor"
+        },
+        {
+          "id": "raghuugare.peripheral-battery"
+        },
+        {
+          "format": "h:mm AP",
+          "formatAlt": "d MMMM 'W'ww yyyy",
+          "id": "omarchy.clock",
+          "verticalFormat": "HH\n—\nmm"
+        },
+        {
+          "id": "rafael.power",
+          "showPercentage": true
+        },
+        {
+          "id": "omarchy.menu"
+        }
+      ],
+      "tray": [
+        {
+          "id": "omarchy.indicators"
+        },
+        {
+          "id": "omarchy.weather"
+        },
+        {
+          "id": "superwhisper.panel"
+        }
+      ]
+    },
+    "position": "bottom"
+  },
+  "dock": {
+    "background": "auto",
+    "pinned": [
+      "folio",
+      "firefox",
+      "omarchy-agent",
+      "omawrite",
+      "Game Vibes",
+      "cliamp",
+      "omarchy-terminal",
+      "omacalc"
+    ],
+    "position": "right"
+  },
+  "idle": {
+    "lock": 300,
+    "screensaver": 0
+  },
+  "plugins": [
+    {
+      "id": "thecalamityjoe87.hangar"
+    }
+  ],
+  "version": 1
+}

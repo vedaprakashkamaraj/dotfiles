@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "veda.desktop-pins",
+  "name": "Desktop Pins",
+  "version": "1.0.0",
+  "author": "veda",
+  "description": "Small desktop icons managed from the bar or Files",
+  "kinds": ["bar-widget"],
+  "entryPoints": {"barWidget": "Main.qml"},
+  "barWidget": {"displayName": "Desktop Pins", "description": "Pin apps and toggle desktop icons", "category": "Tools", "allowMultiple": false, "defaultSection": "right"}
+}

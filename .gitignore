@@ -1,0 +1,33 @@
+# Backups created by omarchy refresh / manual edits
+*.bak.*
+*.before-*
+*.bak
+
+# Runtime / lock files
+*.lock
+*.pid
+*.sock
+
+# Upstream clones (installed via omarchy plugin clone / omarchy theme)
+.config/omarchy/plugins/dev.git/
+.config/omarchy/plugins/io.github.clarkesp.omarchy-everything/
+.config/omarchy/plugins/rafael.power/
+.config/omarchy/plugins/raghuugare.peripheral-battery/
+.config/omarchy/plugins/thecalamityjoe87.hangar/
+.config/omarchy/themes/god-of-stories/
+
+# Never commit secrets
+.env
+.env.*
+*.key
+*.pem
+*.p12
+.netrc
+credentials
+id_rsa*
+id_ed25519*
+token
+*.token
+
+# OS junk
+.DS_Store

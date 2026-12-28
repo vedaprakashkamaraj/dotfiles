@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "veda.xconnect",
+  "name": "XConnect",
+  "version": "1.0.0",
+  "author": "veda",
+  "description": "Manage Omarchy Remote",
+  "kinds": ["bar-widget"],
+  "entryPoints": {"barWidget": "Main.qml"},
+  "barWidget": {"displayName": "XConnect", "description": "Pair an Android phone", "category": "Tools", "allowMultiple": false, "defaultSection": "right"}
+}

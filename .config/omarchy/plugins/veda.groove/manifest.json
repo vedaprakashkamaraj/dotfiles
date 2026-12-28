@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "veda.groove",
+  "name": "Groove",
+  "version": "1.0.0",
+  "author": "veda",
+  "description": "Offline music player",
+  "kinds": ["bar-widget"],
+  "entryPoints": {"barWidget": "Main.qml"},
+  "barWidget": {"displayName": "Groove", "description": "Play local music", "category": "Tools", "allowMultiple": false, "defaultSection": "right"}
+}
