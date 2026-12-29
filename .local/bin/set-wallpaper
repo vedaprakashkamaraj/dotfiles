@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Set and remember the Sway wallpaper.
+#   set-wallpaper /path/to/image.jpg   -> set that image
+#   set-wallpaper                      -> pick from ~/Pictures or ~/Downloads via rofi
+set -euo pipefail
+
+CONF="$HOME/.config/sway/config.d/50-wallpaper.conf"
+
+if [[ $# -gt 0 ]]; then
+    img="$1"
+else
+    list=$(find "$HOME/Pictures" "$HOME/Downloads" -maxdepth 3 -type f \
+        \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' \
+           -o -iname '*.webp' -o -iname '*.jxl' \) 2>/dev/null | sort)
+    if [[ -z "$list" ]]; then
+        notify-send "Wallpaper" "No images found in ~/Pictures or ~/Downloads"
+        exit 1
+    fi
+    chosen=$(printf '%s\n' "$list" | sed "s|^$HOME/||" | \
+        rofi -dmenu -i -p 'Wallpaper' -theme-str 'window { width: 650px; }')
+    [[ -n "$chosen" ]] || exit 0
+    img="$HOME/$chosen"
+fi
+
+if [[ ! -f "$img" ]]; then
+    notify-send "Wallpaper" "Not found: $img"
+    exit 1
+fi
+
+img=$(realpath "$img")
+
+esc=${img//\\/\\\\}
+esc=${esc//\"/\\\"}
+mkdir -p "$(dirname "$CONF")"
+printf '# Wallpaper (managed by set-wallpaper)\noutput * bg "%s" fill\n' "$esc" > "$CONF"
+swaymsg reload >/dev/null
+notify-send "Wallpaper" "$(basename "$img")"

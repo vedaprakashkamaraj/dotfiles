@@ -1,0 +1,26 @@
+# Tokyo Night swaylock config
+image=/home/veda/Downloads/1353829.png
+scaling=fill
+color=1a1b26
+inside-color=1a1b26cc
+inside-clear-color=7aa2f7cc
+inside-ver-color=7dcfffcc
+inside-wrong-color=f7768ecc
+ring-color=7aa2f7
+ring-clear-color=9ece6a
+ring-ver-color=7dcfff
+ring-wrong-color=f7768e
+line-color=00000000
+line-clear-color=00000000
+line-ver-color=00000000
+line-wrong-color=00000000
+separator-color=00000000
+text-color=c0caf5
+text-clear-color=1a1b26
+text-ver-color=1a1b26
+text-wrong-color=1a1b26
+key-hl-color=bb9af7
+bs-hl-color=f7768e
+indicator-radius=60
+indicator-thickness=6
+font-size=14

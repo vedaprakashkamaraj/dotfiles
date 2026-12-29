@@ -1,0 +1,141 @@
+/* Tokyo Night Rofi theme (matches Sway/Waybar/Kitty/Starship) */
+
+configuration {
+    show-icons: true;
+    icon-theme: "Adwaita";
+    drun-display-format: "{name}";
+    display-drun: "Apps";
+}
+
+* {
+    font:                        "Noto Sans Mono 11";
+    bg:                          rgba(26, 27, 38, 95%);
+    bg-alt:                      #1f2335;
+    surface:                     #292e42;
+    fg:                          #c0caf5;
+    fg-muted:                    #9aa5ce;
+    accent:                      #7aa2f7;
+    accent2:                     #bb9af7;
+    urgent:                      #f7768e;
+
+    /* Override inherited defaults */
+    background:                  @bg;
+    foreground:                  @fg;
+    normal-background:           @bg;
+    normal-foreground:           @fg;
+    alternate-normal-background: @bg-alt;
+    alternate-normal-foreground: @fg;
+    selected-normal-background:  @surface;
+    selected-normal-foreground:  @accent;
+    active-background:           @bg;
+    active-foreground:           @accent;
+    alternate-active-background: @bg-alt;
+    alternate-active-foreground: @accent;
+    selected-active-background:  @surface;
+    selected-active-foreground:  @accent2;
+    urgent-background:           @bg;
+    urgent-foreground:           @urgent;
+    alternate-urgent-background: @bg-alt;
+    alternate-urgent-foreground: @urgent;
+    selected-urgent-background:  @urgent;
+    selected-urgent-foreground:  @bg;
+    separatorcolor:              #414868;
+}
+
+window {
+    background-color: @bg;
+    border:           2px;
+    border-color:     @accent;
+    border-radius:    8px;
+    width:            520px;
+    location:         center;
+    anchor:           center;
+    padding:          10px;
+}
+
+inputbar {
+    children:          [ prompt, entry ];
+    padding:           6px 8px;
+    text-color:        @fg;
+    background-color:  @bg-alt;
+    border:            0px 0px 2px 0px;
+    border-color:      #414868;
+}
+
+prompt {
+    text-color:        @accent;
+    padding:           0px 8px 0px 0px;
+}
+
+entry {
+    text-color:        @fg;
+    placeholder:       "Search apps...";
+    placeholder-color: @fg-muted;
+    cursor-color:      @accent;
+}
+
+listview {
+    lines:        10;
+    spacing:      2px;
+    padding:      8px 0px 0px 0px;
+    border:       0px;
+    scrollbar:    false;
+}
+
+element {
+    padding:          6px 8px;
+    background-color: @bg;
+    text-color:       @fg;
+    border-radius:    4px;
+}
+
+element-icon {
+    size:             1.2em;
+    padding:          0px 10px 0px 0px;
+    background-color: inherit;
+    text-color:       inherit;
+}
+
+element-text {
+    background-color: inherit;
+    text-color:       inherit;
+    vertical-align:   0.5;
+}
+
+element.selected.normal, element.selected.active {
+    background-color: @surface;
+    text-color:       @accent;
+}
+
+element.alternate.normal, element.alternate.active {
+    background-color: @bg-alt;
+}
+
+element.urgent {
+    text-color: @urgent;
+}
+
+message {
+    text-color:        @fg;
+    padding:           4px;
+    border:            1px 0px 0px;
+    border-color:      #414868;
+}
+
+textbox {
+    text-color: @fg;
+}
+
+mode-switcher {
+    border:            1px 0px 0px;
+    border-color:      #414868;
+}
+
+button {
+    text-color:        @fg-muted;
+}
+
+button.selected {
+    background-color:  @surface;
+    text-color:        @accent;
+}

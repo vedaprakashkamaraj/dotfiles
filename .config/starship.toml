@@ -1,0 +1,136 @@
+"$schema" = 'https://starship.rs/config-schema.json'
+
+# Chris Titus Tech (mybash) powerline layout, recolored to Tokyo Night.
+#   Tokyo Night palette: #1a1b26 bg, #c0caf5 fg, #414868 slate,
+#   #7aa2f7 blue, #bb9af7 magenta, #7dcfff cyan, #73daca teal, #ff9e64 orange
+command_timeout = 5000
+# Disable the blank line at the start of the prompt
+# add_newline = false
+
+format = """
+[](#414868)\
+$python\
+$username\
+[](bg:#7aa2f7 fg:#414868)\
+$directory\
+[](fg:#7aa2f7 bg:#bb9af7)\
+$git_branch\
+$git_status\
+[](fg:#bb9af7 bg:#7dcfff)\
+$c\
+$elixir\
+$elm\
+$golang\
+$haskell\
+$java\
+$julia\
+$nodejs\
+$nim\
+$rust\
+[](fg:#7dcfff bg:#73daca)\
+$docker_context\
+[](fg:#73daca bg:#ff9e64)\
+$time\
+[ ](fg:#ff9e64)\
+"""
+
+[username]
+show_always = true
+style_user = "bg:#414868 fg:#c0caf5"
+style_root = "bg:#414868 fg:#f7768e"
+format = '[$user ]($style)'
+
+[directory]
+style = "bg:#7aa2f7 fg:#1a1b26"
+format = "[ $path ]($style)"
+truncation_length = 3
+truncation_symbol = "…/"
+
+[directory.substitutions]
+"Documents" = "󰈙 "
+"Downloads" = " "
+"Music" = " "
+"Pictures" = " "
+
+[git_branch]
+symbol = ""
+style = "bg:#bb9af7 fg:#1a1b26"
+format = '[ $symbol $branch ]($style)'
+
+[git_status]
+style = "bg:#bb9af7 fg:#1a1b26"
+format = '[$all_status$ahead_behind ]($style)'
+conflicted = "="
+ahead = "↑${count}"
+behind = "↓${count}"
+diverged = "⇅"
+untracked = "?"
+staged = "+"
+modified = "!"
+renamed = "»"
+deleted = "×"
+
+[python]
+style = "bg:#414868 fg:#e0af68"
+format = '[(\($virtualenv\) )]($style)'
+
+[c]
+symbol = " "
+style = "bg:#7dcfff fg:#1a1b26"
+format = '[ $symbol ($version) ]($style)'
+
+[docker_context]
+symbol = " "
+style = "bg:#73daca fg:#1a1b26"
+format = '[ $symbol $context ]($style)$path'
+
+[elixir]
+symbol = " "
+style = "bg:#7dcfff fg:#1a1b26"
+format = '[ $symbol ($version) ]($style)'
+
+[elm]
+symbol = " "
+style = "bg:#7dcfff fg:#1a1b26"
+format = '[ $symbol ($version) ]($style)'
+
+[golang]
+symbol = " "
+style = "bg:#7dcfff fg:#1a1b26"
+format = '[ $symbol ($version) ]($style)'
+
+[haskell]
+symbol = " "
+style = "bg:#7dcfff fg:#1a1b26"
+format = '[ $symbol ($version) ]($style)'
+
+[java]
+symbol = " "
+style = "bg:#7dcfff fg:#1a1b26"
+format = '[ $symbol ($version) ]($style)'
+
+[julia]
+symbol = " "
+style = "bg:#7dcfff fg:#1a1b26"
+format = '[ $symbol ($version) ]($style)'
+
+[nodejs]
+symbol = ""
+style = "bg:#7dcfff fg:#1a1b26"
+format = '[ $symbol ($version) ]($style)'
+
+[nim]
+symbol = "Nim "
+style = "bg:#7dcfff fg:#1a1b26"
+format = '[ $symbol ($version) ]($style)'
+
+[rust]
+symbol = ""
+style = "bg:#7dcfff fg:#1a1b26"
+format = '[ $symbol ($version) ]($style)'
+
+[time]
+disabled = false
+time_format = "%R" # Hour:Minute Format
+style = "bg:#ff9e64 fg:#1a1b26"
+format = '[ $time ]($style)'

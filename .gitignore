@@ -1,0 +1,11 @@
+# Backups and editor swap/temp files
+*.bak
+*.bak.*
+*~
+*.swp
+*.swo
+.DS_Store
+
+# Python cache
+__pycache__/
+*.py[cod]

@@ -1,0 +1,831 @@
+#!/usr/bin/env python3
+"""Display settings menu for Fedora Sway.
+
+- Quick rofi menu for layout presets (extend, mirror, laptop/external only),
+  resolution & refresh rate, scale, rotation and enable/disable.
+- Opens wdisplays for graphical drag-and-drop monitor arrangement.
+- Optional auto-save to ~/.config/sway/config.d/10-outputs.conf so layouts
+  survive reboot and monitor hotplug.
+- Risky changes (mode, scale, transform, enable/disable, external-only) show a
+  15-second confirmation dialog and automatically revert if not confirmed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import math
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+
+HOME = Path.home()
+CONF_FILE = Path(
+    os.environ.get(
+        "DISPLAY_SETTINGS_CONF",
+        str(HOME / ".config/sway/config.d/10-outputs.conf"),
+    )
+)
+STATE_DIR = Path(os.environ.get("DISPLAY_SETTINGS_STATE_DIR", str(HOME / ".config/display-menu")))
+AUTOSAVE_FILE = STATE_DIR / "autosave"
+
+INTERNAL_PREFIXES = ("eDP", "LVDS", "DSI")
+
+TRANSFORMS = [
+    ("normal", "Normal (landscape)"),
+    ("90", "Portrait — 90° clockwise (right)"),
+    ("270", "Portrait — 270° clockwise (left)"),
+    ("180", "Upside down — 180°"),
+    ("flipped", "Flipped horizontally"),
+    ("flipped-90", "Flipped + 90°"),
+    ("flipped-180", "Flipped + 180°"),
+    ("flipped-270", "Flipped + 270°"),
+]
+
+SCALES = [
+    (1.0, "100%  (scale 1.0)"),
+    (1.25, "125%  (scale 1.25 — fractional)"),
+    (1.5, "150%  (scale 1.5 — fractional)"),
+    (1.75, "175%  (scale 1.75 — fractional)"),
+    (2.0, "200%  (scale 2.0 — HiDPI)"),
+]
+
+REVERT_SECONDS = 15
+
+
+# ---------------------------------------------------------------------------
+# Helpers: subprocess, sway IPC, rofi, notifications
+# ---------------------------------------------------------------------------
+
+def run_sway(cmds: list[str]) -> tuple[bool, str]:
+    """Run one or more Sway commands and verify every subcommand succeeded."""
+    if not cmds:
+        return True, ""
+    payload = "; ".join(cmds)
+    proc = subprocess.run(
+        ["swaymsg", "-t", "command", "-r", payload],
+        capture_output=True,
+        text=True,
+    )
+    try:
+        results = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return False, proc.stderr.strip() or proc.stdout.strip() or "swaymsg failed"
+    if not isinstance(results, list):
+        return False, str(results)
+    errors = []
+    for cmd, res in zip(cmds, results):
+        if not isinstance(res, dict) or not res.get("success", False):
+            errors.append(f"{cmd} -> {res}")
+    if proc.returncode != 0 or len(results) != len(cmds) or errors:
+        detail = "\n".join(errors) or proc.stderr.strip() or "swaymsg returned an error"
+        return False, detail[:600]
+    return True, ""
+
+
+def get_outputs() -> list[dict]:
+    proc = subprocess.run(
+        ["swaymsg", "-t", "get_outputs", "-r"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(proc.stdout)
+
+
+def notify(title: str, body: str = "", urgent: bool = False, timeout: int = 3500) -> None:
+    args = [
+        "notify-send",
+        "-a", "Display Settings",
+        "-i", "preferences-desktop-display",
+        "-h", "string:x-canonical-private-synchronous:display-menu",
+        "-t", str(timeout),
+    ]
+    if urgent:
+        args += ["-u", "critical"]
+    args += [title, body]
+    subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def rofi_menu(
+    prompt: str,
+    labels: list[str],
+    preselect: int = 0,
+    mesg: str | None = None,
+    timeout: int | None = None,
+) -> tuple[int, int | None]:
+    """Show a rofi dmenu. Returns (returncode, selected_index_or_None).
+
+    returncode 124 means timed out (when timeout is set); other non-zero codes
+    (e.g. 1 for Escape) mean cancelled.
+    """
+    args = [
+        "rofi",
+        "-dmenu",
+        "-i",
+        "-p", prompt,
+        "-format", "i",
+        "-selected-row", str(preselect),
+        "-theme-str", "window { width: 640px; } listview { lines: 10; }",
+    ]
+    if mesg:
+        args += ["-mesg", html.escape(mesg)]
+    input_text = "\n".join(labels) + "\n"
+    try:
+        proc = subprocess.run(
+            args,
+            input=input_text,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return 124, None
+    out = proc.stdout.strip()
+    if proc.returncode == 124:
+        return 124, None
+    if proc.returncode != 0 or not out:
+        return proc.returncode, None
+    try:
+        idx = int(out.splitlines()[0])
+    except ValueError:
+        return 1, None
+    if not (0 <= idx < len(labels)):
+        return 1, None
+    return 0, idx
+
+
+def confirm_change(snapshot_cmds: list[str], what: str, keep_if_autosave: bool = True) -> bool:
+    """Ask user to keep a risky change; revert automatically on timeout/Esc/Revert."""
+    mesg = (
+        f"{what} applied. Press Enter to keep, or Esc to revert. "
+        f"Auto-revert in {REVERT_SECONDS}s."
+    )
+    rc, idx = rofi_menu(
+        "Keep?",
+        ["✓  Keep these settings", "↺  Revert to previous settings"],
+        preselect=0,
+        mesg=mesg,
+        timeout=REVERT_SECONDS + 1,
+    )
+    # rc == 124 means timeout expired without confirmation -> revert for safety.
+    if rc == 0 and idx == 0:
+        if keep_if_autosave and autosave_enabled():
+            save_layout()
+            notify("Display settings kept", f"{what} (saved for next login)")
+        else:
+            notify("Display settings kept", what)
+        return True
+
+    ok, err = run_sway(snapshot_cmds)
+    if ok:
+        notify("Reverted display settings", "Restored previous display configuration.")
+    else:
+        notify("Revert failed!", f"Could not restore previous layout:\n{err}", urgent=True, timeout=10000)
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Settings state helpers
+# ---------------------------------------------------------------------------
+
+def autosave_enabled() -> bool:
+    try:
+        return AUTOSAVE_FILE.read_text().strip() != "off"
+    except OSError:
+        return True  # default ON
+
+
+def set_autosave(enabled: bool) -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    AUTOSAVE_FILE.write_text("on\n" if enabled else "off\n")
+
+
+def quote_name(name: str) -> str:
+    return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def fmt_scale(scale: float) -> str:
+    return f"{scale:g}"
+
+
+def fmt_rate(refresh_mhz: int) -> str:
+    s = f"{refresh_mhz / 1000.0:.3f}".rstrip("0").rstrip(".")
+    return s or "60"
+
+
+def mode_arg(mode: dict) -> str:
+    return f"{mode['width']}x{mode['height']}@{fmt_rate(mode['refresh'])}Hz"
+
+
+def best_mode(o: dict) -> dict | None:
+    modes = o.get("modes") or []
+    if not modes:
+        return o.get("current_mode")
+    return max(modes, key=lambda m: (m["width"] * m["height"], m["refresh"]))
+
+
+def effective_mode(o: dict) -> dict | None:
+    return o.get("current_mode") or best_mode(o)
+
+
+def logical_size(o: dict) -> tuple[int, int]:
+    m = effective_mode(o) or {"width": 1920, "height": 1080}
+    w, h = m["width"], m["height"]
+    if o.get("transform") in ("90", "270", "flipped-90", "flipped-270"):
+        w, h = h, w
+    s = o.get("scale") or 1.0
+    return max(1, round(w / s)), max(1, round(h / s))
+
+
+def is_internal(o: dict) -> bool:
+    return o["name"].startswith(INTERNAL_PREFIXES)
+
+
+def sort_internal_first(outputs: list[dict]) -> list[dict]:
+    return sorted(outputs, key=lambda o: (not is_internal(o), o["name"]))
+
+
+def short_label(o: dict) -> str:
+    """Compact human label that always begins with the exact connector name."""
+    m = effective_mode(o)
+    res = f"{m['width']}x{m['height']}" if m else "no mode"
+    state = "" if o.get("active") else ", off"
+    make = o.get("make") or ""
+    desc = f"{make} " if make and make != "Unknown" else ""
+    return f"{o['name']} ({desc}{res}{state})"
+
+
+def current_transform(o: dict) -> str:
+    t = o.get("transform") or "normal"
+    # wlroots sometimes reports flipped_90 style names; normalize underscores
+    return t.replace("_", "-")
+
+
+# ---------------------------------------------------------------------------
+# Snapshot, persistence and layout application
+# ---------------------------------------------------------------------------
+
+def output_state_cmds(o: dict) -> tuple[str | None, str | None]:
+    """Return (enable_and_config_cmd, disable_cmd) for an output's current state."""
+    name = quote_name(o["name"])
+    if not o.get("active"):
+        return (None, f"output {name} disable")
+    parts = [f"output {name} enable"]
+    m = effective_mode(o)
+    if m:
+        parts.append(f"mode {mode_arg(m)}")
+    rect = o.get("rect") or {"x": 0, "y": 0}
+    parts.append(f"pos {rect['x']} {rect['y']}")
+    parts.append(f"scale {fmt_scale(o.get('scale') or 1.0)}")
+    parts.append(f"transform {current_transform(o)}")
+    return (" ".join(parts), None)
+
+
+def snapshot_cmds(outputs: list[dict] | None = None) -> list[str]:
+    outputs = outputs if outputs is not None else get_outputs()
+    enable_cmds, disable_cmds = [], []
+    for o in outputs:
+        en, dis = output_state_cmds(o)
+        if en:
+            enable_cmds.append(en)
+        if dis:
+            disable_cmds.append(dis)
+    return enable_cmds + disable_cmds
+
+
+def save_layout() -> Path:
+    lines = [
+        "# Managed by display-menu (Super+Shift+D) — do not edit by hand.",
+        "# Reset or regenerate via Display menu -> Reset saved layout.",
+    ]
+    for cmd in snapshot_cmds():
+        lines.append(cmd)
+    CONF_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CONF_FILE.with_suffix(CONF_FILE.suffix + ".tmp")
+    tmp.write_text("\n".join(lines) + "\n")
+    tmp.replace(CONF_FILE)
+    return CONF_FILE
+
+
+def apply_and_maybe_save(cmds: list[str], label: str, confirm: bool = False, before: list[str] | None = None) -> bool:
+    if confirm and before is None:
+        before = snapshot_cmds()
+    ok, err = run_sway(cmds)
+    if not ok:
+        notify("Display change failed", f"{label}\n\n{err}", urgent=True, timeout=8000)
+        return False
+    if confirm:
+        return confirm_change(before or [], label)
+    if autosave_enabled():
+        save_layout()
+        notify("Display settings applied", f"{label} — saved for next login")
+    else:
+        notify("Display settings applied", f"{label} — temporary (auto-save off)")
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Layout computations (pure functions returning sway command lists)
+# ---------------------------------------------------------------------------
+
+def place_relative(
+    base: dict,
+    others: list[dict],
+    direction: str,
+) -> list[str]:
+    """Place `others` adjacent to `base` on side 'right', 'left', 'above' or 'below'.
+
+    Positions are in logical pixels (accounting for scale and rotation), and the
+    whole bounding box is shifted so its top-left corner is at (0, 0).
+    """
+    entries = [base] + list(others)
+    sizes = {o["name"]: logical_size(o) for o in entries}
+    offsets: dict[str, tuple[int, int]] = {}
+
+    if direction == "right":
+        x = 0
+        for o in entries:
+            offsets[o["name"]] = (x, 0)
+            x += sizes[o["name"]][0]
+    elif direction == "left":
+        total_w = sum(sizes[o["name"]][0] for o in others)
+        offsets[base["name"]] = (total_w, 0)
+        x = 0
+        for o in others:
+            offsets[o["name"]] = (x, 0)
+            x += sizes[o["name"]][0]
+    elif direction == "above":
+        total_h = sum(sizes[o["name"]][1] for o in others)
+        offsets[base["name"]] = (0, total_h)
+        y = 0
+        for o in others:
+            offsets[o["name"]] = (0, y)
+            y += sizes[o["name"]][1]
+    else:  # below
+        y = 0
+        for o in entries:
+            offsets[o["name"]] = (0, y)
+            y += sizes[o["name"]][1]
+
+    cmds = []
+    for o in entries:
+        name = quote_name(o["name"])
+        m = effective_mode(o)
+        x, y = offsets[o["name"]]
+        parts = [f"output {name} enable"]
+        if m:
+            parts.append(f"mode {mode_arg(m)}")
+        parts.append(f"pos {x} {y}")
+        parts.append(f"scale {fmt_scale(o.get('scale') or 1.0)}")
+        parts.append(f"transform {current_transform(o)}")
+        cmds.append(" ".join(parts))
+    return cmds
+
+
+def extend_side_by_side(outputs: list[dict], direction: str = "right") -> list[str]:
+    ordered = sort_internal_first(outputs)
+    if not ordered:
+        return []
+    return place_relative(ordered[0], ordered[1:], direction)
+
+
+def mirror_cmds(outputs: list[dict]) -> list[str]:
+    ordered = sort_internal_first(outputs)
+    ref = ordered[0]
+    ref_m = effective_mode(ref)
+    ref_w = ref_m["width"] if ref_m else 1920
+    ref_h = ref_m["height"] if ref_m else 1080
+    ref_scale = ref.get("scale") or 1.0
+
+    cmds = []
+    for o in ordered:
+        name = quote_name(o["name"])
+        # Prefer exact resolution match, closest refresh rate to reference
+        candidates = [m for m in (o.get("modes") or []) if m["width"] == ref_w and m["height"] == ref_h]
+        chosen = None
+        if candidates:
+            chosen = min(candidates, key=lambda m: abs(m["refresh"] - (ref_m["refresh"] if ref_m else m["refresh"])))
+        else:
+            chosen = effective_mode(o)
+        parts = [f"output {name} enable"]
+        if chosen:
+            parts.append(f"mode {mode_arg(chosen)}")
+        # Match reference scale when sharing resolution; otherwise use 1.0 so image fills screen
+        scale = ref_scale if candidates else 1.0
+        parts.append("pos 0 0")
+        parts.append(f"scale {fmt_scale(scale)}")
+        parts.append("transform normal")
+        cmds.append(" ".join(parts))
+    return cmds
+
+
+def only_output_cmds(target: dict, all_outputs: list[dict]) -> list[str]:
+    cmds = []
+    tname = quote_name(target["name"])
+    m = effective_mode(target)
+    parts = [f"output {tname} enable"]
+    if m:
+        parts.append(f"mode {mode_arg(m)}")
+    parts.append("pos 0 0")
+    cmds.append(" ".join(parts))
+    for o in all_outputs:
+        if o["name"] != target["name"]:
+            cmds.append(f"output {quote_name(o['name'])} disable")
+    return cmds
+
+
+# ---------------------------------------------------------------------------
+# Interactive flows
+# ---------------------------------------------------------------------------
+
+def pick_output(outputs: list[dict], prompt: str) -> dict | None:
+    while True:
+        labels = [short_label(o) for o in outputs] + ["← Back"]
+        rc, idx = rofi_menu(prompt, labels, preselect=0)
+        if rc != 0 or idx is None or idx == len(labels) - 1:
+            return None
+        return outputs[idx]
+
+
+def flow_extend(outputs: list[dict]) -> None:
+    if len(outputs) < 2:
+        notify("Extend displays", "Connect at least 2 displays to use Extend.")
+        return
+    while True:
+        labels = ["Side by side (auto: laptop first, left → right)", "Stacked vertically (top → bottom)"]
+        actions = [("auto-h", None), ("auto-v", None)]
+        if len(outputs) == 2:
+            a, b = sort_internal_first(outputs)
+            for base, other, direction in [
+                (a, b, "right"),
+                (a, b, "left"),
+                (a, b, "above"),
+                (a, b, "below"),
+            ]:
+                text = f"{other['name']} {direction} of {base['name']}"
+                labels.append(text)
+                actions.append(("rel", (base, [other], direction)))
+        labels.append("← Back")
+        rc, idx = rofi_menu("Extend", labels, preselect=0)
+        if rc != 0 or idx is None or idx == len(labels) - 1:
+            return
+        kind, arg = actions[idx]
+        if kind == "auto-h":
+            cmds = extend_side_by_side(outputs, "right")
+        elif kind == "auto-v":
+            cmds = extend_side_by_side(outputs, "below")
+        else:
+            base, others, direction = arg
+            cmds = place_relative(base, others, direction)
+        apply_and_maybe_save(cmds, f"Extend ({labels[idx]})")
+        return
+
+
+def flow_mirror(outputs: list[dict]) -> None:
+    if len(outputs) < 2:
+        notify("Mirror displays", "Connect at least 2 displays to mirror.")
+        return
+    apply_and_maybe_save(mirror_cmds(outputs), "Mirror displays")
+
+
+def flow_only(target: dict, outputs: list[dict], label: str) -> None:
+    apply_and_maybe_save(
+        only_output_cmds(target, outputs),
+        label,
+        confirm=True,
+    )
+
+
+def flow_resolution(outputs: list[dict]) -> None:
+    while True:
+        o = pick_output(outputs, "Resolution — select display")
+        if o is None:
+            return
+        name = quote_name(o["name"])
+        cur = effective_mode(o) or {}
+        cur_key = (cur.get("width"), cur.get("height"), cur.get("refresh"))
+
+        # Unique modes sorted by resolution area then refresh (descending)
+        seen = set()
+        modes = []
+        for m in sorted(o.get("modes") or [], key=lambda m: (m["width"] * m["height"], m["refresh"]), reverse=True):
+            key = (m["width"], m["height"], m["refresh"])
+            if key not in seen:
+                seen.add(key)
+                modes.append(m)
+
+        preselect = 0
+        labels = []
+        for i, m in enumerate(modes):
+            is_cur = (m["width"], m["height"], m["refresh"]) == cur_key
+            tag = "   [current]" if is_cur else ""
+            labels.append(f"{m['width']}x{m['height']}  @  {m['refresh'] / 1000:.2f} Hz{tag}")
+            if is_cur:
+                preselect = i
+        labels.append("← Back")
+
+        rc, idx = rofi_menu("Mode", labels, preselect=preselect, mesg=f"{o['name']} — select resolution and refresh rate")
+        if rc != 0 or idx is None or idx == len(labels) - 1:
+            continue
+        m = modes[idx]
+        label = f"{o['name']} → {m['width']}x{m['height']} @ {m['refresh'] / 1000:.2f} Hz"
+        cmds = [f"output {name} enable mode {mode_arg(m)}"]
+        apply_and_maybe_save(cmds, label, confirm=True)
+        return
+
+
+def flow_scale(outputs: list[dict]) -> None:
+    while True:
+        o = pick_output(outputs, "Scale — select display")
+        if o is None:
+            return
+        name = quote_name(o["name"])
+        cur_scale = o.get("scale") or 1.0
+        preselect = 0
+        labels = []
+        for i, (val, text) in enumerate(SCALES):
+            mark = "   [current]" if math.isclose(val, cur_scale) else ""
+            labels.append(text + mark)
+            if math.isclose(val, cur_scale):
+                preselect = i
+        labels.append("← Back")
+        rc, idx = rofi_menu("Scale", labels, preselect=preselect, mesg=f"{o['name']} — HiDPI / fractional scaling")
+        if rc != 0 or idx is None or idx == len(labels) - 1:
+            continue
+        val = SCALES[idx][0]
+        cmds = [f"output {name} scale {fmt_scale(val)} scale_filter smart"]
+        apply_and_maybe_save(cmds, f"{o['name']} scale → {fmt_scale(val)}", confirm=True)
+        return
+
+
+def flow_orientation(outputs: list[dict]) -> None:
+    while True:
+        o = pick_output(outputs, "Orientation — select display")
+        if o is None:
+            return
+        name = quote_name(o["name"])
+        cur_t = current_transform(o)
+        preselect = 0
+        labels = []
+        for i, (val, text) in enumerate(TRANSFORMS):
+            mark = "   [current]" if val == cur_t else ""
+            labels.append(text + mark)
+            if val == cur_t:
+                preselect = i
+        labels.append("← Back")
+        rc, idx = rofi_menu("Rotate", labels, preselect=preselect, mesg=f"{o['name']} — rotation / orientation")
+        if rc != 0 or idx is None or idx == len(labels) - 1:
+            continue
+        val = TRANSFORMS[idx][0]
+        cmds = [f"output {name} transform {val}"]
+        apply_and_maybe_save(cmds, f"{o['name']} orientation → {TRANSFORMS[idx][1]}", confirm=True)
+        return
+
+
+def flow_enable_disable(outputs: list[dict]) -> None:
+    while True:
+        o = pick_output(outputs, "Enable / Disable — select display")
+        if o is None:
+            return
+        name = quote_name(o["name"])
+        labels = [
+            "Enable display",
+            "Disable display (move windows away)",
+            "Power off screen (keep windows where they are)",
+            "Power on / wake screen",
+            "← Back",
+        ]
+        rc, idx = rofi_menu(o["name"], labels, preselect=0, mesg=f"Currently {'active' if o.get('active') else 'disabled'}")
+        if rc != 0 or idx is None or idx == len(labels) - 1:
+            continue
+
+        if idx == 1:
+            active_count = sum(1 for x in outputs if x.get("active"))
+            if o.get("active") and active_count <= 1:
+                notify("Cannot disable display", "This is the only active display. Enable another one first.", urgent=True)
+                continue
+            cmds = [f"output {name} disable"]
+            label = f"Disabled {o['name']}"
+            apply_and_maybe_save(cmds, label, confirm=True)
+            return
+        elif idx == 0:
+            m = effective_mode(o)
+            parts = [f"output {name} enable"]
+            if m and not o.get("active"):
+                parts.append(f"mode {mode_arg(m)}")
+            cmds = [" ".join(parts)]
+            apply_and_maybe_save(cmds, f"Enabled {o['name']}", confirm=True)
+            return
+        elif idx in (2, 3):
+            power = "off" if idx == 2 else "on"
+            if power == "off":
+                active_power = [x for x in outputs if x.get("active") and x.get("power", True)]
+                if len(active_power) <= 1:
+                    notify("Cannot turn off screen", "This is the only screen currently on.", urgent=True)
+                    continue
+            cmds = [f"output {name} power {power}"]
+            apply_and_maybe_save(cmds, f"Power {power} {o['name']}", confirm=True)
+            return
+
+
+def flow_save() -> None:
+    path = save_layout()
+    notify("Layout saved", f"Saved current monitor layout to:\n{path}", timeout=5000)
+
+
+def flow_reset(outputs: list[dict]) -> None:
+    if CONF_FILE.exists():
+        CONF_FILE.unlink()
+    normalized = [{**o, "scale": 1.0, "transform": "normal"} for o in outputs]
+    # Apply scale/transform before positions so positions use the new logical sizes
+    scale_cmds = [f"output {quote_name(o['name'])} scale 1 transform normal" for o in outputs]
+    pos_cmds = extend_side_by_side(normalized, "right")
+    ok, err = run_sway(scale_cmds + pos_cmds)
+    if ok:
+        notify("Layout reset", "Enabled all connected displays, scale 100%, side by side.\nSaved layout file removed.")
+    else:
+        notify("Reset failed", err, urgent=True, timeout=8000)
+
+
+def sway_exec(argv: list[str]) -> bool:
+    """Spawn a program via Sway exec (single quoted command string, child of Sway)."""
+    proc = subprocess.run(
+        ["swaymsg", "exec " + shlex.join(argv)],
+        capture_output=True,
+        text=True,
+    )
+    return proc.returncode == 0
+
+
+def wdisplays_bin() -> str | None:
+    exe = shutil.which("wdisplays")
+    if exe:
+        return exe
+    local = HOME / ".local/bin/wdisplays"
+    if local.is_file() and os.access(local, os.X_OK):
+        return str(local)
+    return None
+
+
+def launch_gui() -> None:
+    exe = wdisplays_bin()
+    if exe:
+        ok = sway_exec(["env", "LIBGL_ALWAYS_SOFTWARE=1", exe])
+        if ok:
+            notify(
+                "wdisplays opened",
+                "Drag monitors to arrange, then click Apply.\n"
+                "To keep after reboot: Super+Shift+D → Save current layout.",
+                timeout=8000,
+            )
+        else:
+            notify("Could not launch wdisplays", "Failed to send exec command to Sway.", urgent=True)
+    else:
+        notify("wdisplays not installed yet", "Opening installer window — enter your sudo password to install it.", timeout=6000)
+        open_installer_terminal()
+
+
+def open_installer_terminal() -> None:
+    script = (
+        'echo "=== Installing wdisplays (GUI display settings for Sway) ==="\n'
+        'echo "Type your sudo password below (input is hidden) and press Enter:"\n'
+        'echo\n'
+        'sudo dnf install -y wdisplays\n'
+        'rc=$?\n'
+        'echo\n'
+        'if [ "$rc" -eq 0 ]; then\n'
+        '    echo "SUCCESS: wdisplays installed. You can close this window."\n'
+        'else\n'
+        '    echo "ERROR: dnf exited with code $rc. You can close this window and retry."\n'
+        'fi\n'
+        'echo\n'
+        'read -r -p "Press Enter to close... "\n'
+    )
+    foot = shutil.which("foot") or "/usr/bin/foot"
+    if os.path.exists(foot):
+        sway_exec([foot, "-T", "Install wdisplays (sudo)", "-a", "wdisplays-install", "-w", "780x440", "bash", "-c", script])
+    else:
+        notify("Terminal not found", "Run manually: sudo dnf install -y wdisplays", urgent=True)
+
+
+# ---------------------------------------------------------------------------
+# Main menu loop
+# ---------------------------------------------------------------------------
+
+def main_menu() -> int:
+    while True:
+        outputs = get_outputs()
+        ordered = sort_internal_first(outputs)
+        internal = next((o for o in ordered if is_internal(o)), None)
+        active = [o for o in ordered if o.get("active")]
+        autosave_on = autosave_enabled()
+
+        items: list[tuple[str, object]] = []
+        gui_label = "Display Settings (GUI — wdisplays)" if wdisplays_bin() else "Install / open Display Settings GUI (wdisplays)"
+        items.append((gui_label, "gui"))
+        items.append(("Extend / arrange displays →", "extend"))
+        items.append(("Mirror displays (duplicate screen)", "mirror"))
+        if internal is not None and len(outputs) > 1:
+            items.append((f"Laptop screen only ({internal['name']})", ("only", internal)))
+        if len(outputs) > 1:
+            externals = [o for o in ordered if o is not internal]
+            if len(externals) == 1:
+                items.append((f"External monitor only ({externals[0]['name']})", ("only", externals[0])))
+        items.append(("Resolution & refresh rate →", "res"))
+        items.append(("Scale (100% / 125% / 150% / 200%) →", "scale"))
+        items.append(("Orientation / rotate →", "orient"))
+        items.append(("Enable / disable / power display →", "toggle"))
+        items.append(("Save current layout (persist across reboot)", "save"))
+        items.append((f"Auto-save changes: {'ON' if autosave_on else 'OFF'} (click to toggle)", "autosave"))
+        items.append(("Reset saved layout to default", "reset"))
+
+        labels = [label for label, _ in items]
+        mesg_parts = [f"{len(active)} active / {len(outputs)} connected"]
+        for o in ordered:
+            m = effective_mode(o)
+            ms = f"{m['width']}x{m['height']} (scale {o.get('scale') or 1.0:g})" if m else "no mode"
+            st = "" if o.get("active") else " [off]"
+            mesg_parts.append(f"{o['name']}: {ms}{st}")
+        mesg = "   |   ".join(mesg_parts)
+
+        rc, idx = rofi_menu("Display", labels, preselect=0, mesg=mesg)
+        if rc != 0 or idx is None:
+            return 0
+        _label, action = items[idx]
+
+        if action == "gui":
+            launch_gui()
+            return 0
+        elif action == "extend":
+            flow_extend(ordered)
+        elif action == "mirror":
+            flow_mirror(ordered)
+        elif isinstance(action, tuple) and action[0] == "only":
+            target = action[1]
+            flow_only(target, ordered, f"{target['name']} only")
+        elif action == "res":
+            flow_resolution(ordered)
+        elif action == "scale":
+            flow_scale(ordered)
+        elif action == "orient":
+            flow_orientation(ordered)
+        elif action == "toggle":
+            flow_enable_disable(ordered)
+        elif action == "save":
+            flow_save()
+        elif action == "autosave":
+            set_autosave(not autosave_on)
+            notify("Auto-save " + ("enabled" if not autosave_on else "disabled"),
+                   "Display changes will " + ("now be saved automatically." if not autosave_on else "apply for this session only."))
+        elif action == "reset":
+            flow_reset(ordered)
+    return 0
+
+
+def cli_status() -> int:
+    outputs = get_outputs()
+    print(f"Config file: {CONF_FILE} ({'exists' if CONF_FILE.exists() else 'not created'})")
+    print(f"Auto-save:   {'ON' if autosave_enabled() else 'OFF'}")
+    print(f"wdisplays:   {wdisplays_bin() or 'not installed'}")
+    for o in outputs:
+        m = effective_mode(o)
+        ms = f"{m['width']}x{m['height']}@{m['refresh'] / 1000:.3f}Hz" if m else "none"
+        r = o.get("rect") or {}
+        print(f"  {o['name']}: active={o.get('active')} mode={ms} pos={r.get('x')},{r.get('y')} "
+              f"scale={o.get('scale')} transform={o.get('transform')} power={o.get('power')}")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Display settings menu for Sway")
+    parser.add_argument("--status", action="store_true", help="Print current display status and exit")
+    parser.add_argument("--save", action="store_true", help="Save current layout and exit")
+    parser.add_argument("--reset", action="store_true", help="Reset saved layout and exit")
+    parser.add_argument("--gui", action="store_true", help="Open wdisplays GUI")
+    args = parser.parse_args()
+
+    if args.status:
+        return cli_status()
+    if args.save:
+        save_layout()
+        print(f"Saved layout to {CONF_FILE}")
+        return 0
+    if args.reset:
+        flow_reset(get_outputs())
+        return 0
+    if args.gui:
+        launch_gui()
+        return 0
+    return main_menu()
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        raise SystemExit(130)
