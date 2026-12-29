@@ -1,4 +1,7 @@
-# Dotfiles — Fedora Sway (Tokyo Night)
+# Dotfiles — Fedora Sway (`fedora-sway` branch)
+
+> **Branch note:** This repo's `main` branch holds the **Omarchy / Hyprland** dotfiles.
+> You are viewing **`fedora-sway`**, which holds the **Fedora 44 Sway** dotfiles (Tokyo Night).
 
 Personal Linux dotfiles from a **Fedora 44 Sway** setup using the **Tokyo Night** color palette.
 
@@ -28,7 +31,7 @@ Personal Linux dotfiles from a **Fedora 44 Sway** setup using the **Tokyo Night*
 ## Install on a new machine
 
 ```bash
-git clone https://github.com/vedaprakashkamaraj/dotfiles.git ~/dotfiles
+git clone -b fedora-sway https://github.com/vedaprakashkamaraj/dotfiles.git ~/dotfiles
 cd ~/dotfiles
 ./install.sh
 ```

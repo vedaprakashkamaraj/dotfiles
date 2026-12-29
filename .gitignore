@@ -1,6 +1,7 @@
 # Backups and editor swap/temp files
 *.bak
 *.bak.*
+*.before-*
 *~
 *.swp
 *.swo
@@ -9,3 +10,16 @@
 # Python cache
 __pycache__/
 *.py[cod]
+
+# Never commit secrets
+.env
+.env.*
+*.key
+*.pem
+*.p12
+.netrc
+credentials
+id_rsa*
+id_ed25519*
+token
+*.token
